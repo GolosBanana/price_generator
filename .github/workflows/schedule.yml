@@ -46,4 +46,4 @@ jobs:
           DEFAULT_MIN_PRICE_MARGIN_PCT: "25"
           ABSOLUTE_MIN_PRICE_RUB: "0.01"
           REQUIRE_PRICE_APPROVAL: "true"
-        run: python main.py
+        run: python -u main.py
