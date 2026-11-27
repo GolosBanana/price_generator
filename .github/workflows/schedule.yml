@@ -3,7 +3,7 @@ name: Ozon price pipeline
 on:
   schedule:
     # Каждый час в 00 минут (UTC)
-    - cron: "0 * * * *"
+    - cron: "49 * * * *"
   workflow_dispatch:  # Ручной запуск из интерфейса GitHub
 
 jobs:
