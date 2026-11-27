@@ -173,7 +173,7 @@ def main():
     run_products_list()
     run_products_info()
     run_filter_on_sale()
-    run_enrich_products()
+    #run_enrich_products()
     run_stocks_history()
 
     # Аналитика и КикАп — только если прошло достаточно времени
