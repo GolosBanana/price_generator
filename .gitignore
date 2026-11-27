@@ -1,0 +1,21 @@
+# Секреты
+.env
+credentials.json
+secrets/
+
+# Виртуальное окружение
+.venv/
+venv/
+
+# Промежуточные файлы
+output/
+__pycache__/
+*.pyc
+*.pyo
+
+# Excel/CSV результаты
+*.xlsx
+*.csv
+
+# Логи
+*.log
