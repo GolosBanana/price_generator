@@ -6,10 +6,51 @@ import step1_products_list
 import step1_products_info
 import step1_5_filter_on_sale
 import step2_analytics
-from config import OUTPUT_DIR
+from config import OUTPUT_DIR, GOOGLE_CREDENTIALS_FILE, SPREADSHEET_ID
 from db import get_conn
 
 
+# ----------------------------------------------------------------------
+# Проверки
+# ----------------------------------------------------------------------
+def load_interval_hours() -> int:
+    """Читает частоту обновления (часы) из листа 'Настройки', блок 1."""
+    try:
+        import gspread
+        import pandas as pd
+        client = gspread.service_account(filename=GOOGLE_CREDENTIALS_FILE)
+        spreadsheet = client.open_by_key(SPREADSHEET_ID)
+        ws = spreadsheet.worksheet("Настройки")
+        all_values = ws.get_all_values()
+        # Блок 1: до первой пустой строки
+        i = 1
+        while i < len(all_values) and all_values[i][0].strip():
+            key = all_values[i][0].strip().lower()
+            val = all_values[i][1].strip() if len(all_values[i]) > 1 else ""
+            if "частот" in key:
+                return int(float(val)) if val else 3
+            i += 1
+    except Exception as e:
+        print(f"Не удалось прочитать частоту из настроек: {e}")
+    return 3  # дефолт
+
+
+def should_run_snapshot(conn, interval_hours: int) -> bool:
+    """Прошло ли interval_hours с последнего снимка в analytics_snapshots."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT MAX(snapshot_at) FROM analytics_snapshots")
+        last = cur.fetchone()[0]
+    if last is None:
+        print("Снимков ещё нет — делаем первый")
+        return True
+    elapsed = (datetime.now(last.tzinfo) - last).total_seconds() / 3600
+    print(f"С последнего снимка прошло {elapsed:.1f} ч (интервал: {interval_hours} ч)")
+    return elapsed >= interval_hours
+
+
+# ----------------------------------------------------------------------
+# Шаги
+# ----------------------------------------------------------------------
 def run_products_list():
     print("\n=== Шаг 1.1: список товаров ===")
     products = step1_products_list.fetch_all_products()
@@ -25,18 +66,11 @@ def run_products_list():
     df.to_csv(out, index=False, encoding="utf-8-sig")
     print(f"Сохранено {len(df)} записей в {out}")
 
-def run_enrich_products():
-    print("\n=== Шаг 1.7: обогащение (размер, количество, категории) ===")
-    import step1_7_enrich_products
-    step1_7_enrich_products.main()
 
 def run_products_info():
     print("\n=== Шаг 1.2: информация о товарах ===")
     import json
     import pandas as pd
-    from config import BASE_URL, HEADERS
-    from db import get_conn
-    import psycopg2.extras
 
     products_df = pd.read_csv(OUTPUT_DIR / "ozon_products.csv")
     product_ids = products_df["product_id"].astype(str).tolist()
@@ -53,10 +87,6 @@ def run_products_info():
     finally:
         conn.close()
 
-def run_stocks_history():
-    print("\n=== Шаг 1.6: история остатков ===")
-    import step1_6_stocks_history
-    step1_6_stocks_history.main()  # или вынести логику в run()
 
 def run_filter_on_sale():
     print("\n=== Шаг 1.5: фильтр товаров в продаже ===")
@@ -76,13 +106,24 @@ def run_filter_on_sale():
     print(f"Активных SKU: {len(skus)}")
 
 
+def run_enrich_products():
+    print("\n=== Шаг 1.7: обогащение (размер, количество, категории) ===")
+    import step1_7_enrich_products
+    step1_7_enrich_products.main()
+
+
+def run_stocks_history():
+    print("\n=== Шаг 1.6: история остатков ===")
+    import step1_6_stocks_history
+    step1_6_stocks_history.main()
+
+
 def run_analytics(full: bool):
     print(f"\n=== Шаг 2: аналитика ({'полная перезагрузка' if full else 'инкрементально'}) ===")
     if not full:
         step2_analytics.run()
         return
 
-    # Полная перезагрузка: чистим журнал за период и просим весь период
     date_to = datetime.now().date()
     date_from = date_to - timedelta(days=step2_analytics.DAYS_BACK)
     conn = get_conn()
@@ -97,7 +138,6 @@ def run_analytics(full: bool):
     finally:
         conn.close()
 
-    # Временно отключаем пропуск закрытых дней: передаём "всё пусто"
     original = step2_analytics.get_missing_days
     step2_analytics.get_missing_days = lambda conn, f, t: [
         f + timedelta(days=i) for i in range((t - f).days + 1)
@@ -108,22 +148,49 @@ def run_analytics(full: bool):
         step2_analytics.get_missing_days = original
 
 
+def run_kickoff():
+    print("\n=== Шаг 3: КикАп ===")
+    import step3_kickoff
+    step3_kickoff.main()
+
+
+# ----------------------------------------------------------------------
+# main
+# ----------------------------------------------------------------------
 def main():
     parser = argparse.ArgumentParser(description="Ozon analytics pipeline")
     parser.add_argument("--full", action="store_true",
-                        help="перезапросить аналитику за весь период, игнорируя журнал")
+                        help="перезапросить аналитику за весь период")
     parser.add_argument("--skip-analytics", action="store_true",
-                        help="не запускать шаг 2")
+                        help="не запускать шаг 2 и КикАп")
+    parser.add_argument("--force-snapshot", action="store_true",
+                        help="игнорировать проверку частоты, делать снимок всегда")
     args = parser.parse_args()
 
     start = time.time()
+
+    # Шаги, которые выполняются всегда
     run_products_list()
     run_products_info()
     run_filter_on_sale()
-    run_enrich_products()  
-    run_stocks_history()  
+    run_enrich_products()
+    run_stocks_history()
+
+    # Аналитика и КикАп — только если прошло достаточно времени
     if not args.skip_analytics:
-        run_analytics(full=args.full)
+        interval = load_interval_hours()
+        conn = get_conn()
+        try:
+            need_snapshot = args.force_snapshot or should_run_snapshot(conn, interval)
+        finally:
+            conn.close()
+
+        if need_snapshot:
+            run_analytics(full=args.full)
+            run_kickoff()
+        else:
+            print(f"\nПропускаем аналитику и КикАп: прошло меньше {interval} ч")
+
     print(f"\nГотово за {time.time() - start:.1f} сек")
 
 
