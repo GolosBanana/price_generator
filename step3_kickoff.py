@@ -29,6 +29,14 @@ PURCHASE_MARGIN = 0.10         # предел: цена закупа × (1 - 0.1
 MIN_PRICE_FOR_AUTO_ACTIONS = True  # min_price_for_auto_actions_enabled
 LAST_N_SNAPSHOTS = 4           # последние 4 снимка (отрезка)
 
+def _to_json_safe(v):
+    from decimal import Decimal
+    from datetime import date, datetime
+    if isinstance(v, Decimal):
+        return float(v)
+    if isinstance(v, (date, datetime)):
+        return v.isoformat()
+    return v
 
 # ----------------------------------------------------------------------
 # Чтение листа "Информация о товаре"
@@ -318,6 +326,7 @@ def write_to_sheet(rows: list[dict]):
             r["new_price"],
             "да" if r["status"] == "applied" else f"нет ({r['status']})",
         ])
+    data = [[_to_json_safe(cell) for cell in row] for row in data]    
     ws.update(values=data, range_name="A1")
     print(f"Лист 3: записано {len(rows)} строк")
 
