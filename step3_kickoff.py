@@ -7,7 +7,7 @@
 
 import math
 import time
-from datetime import datetime, timedelta, date
+from datetime import datetime, timedelta, date, timezone
 
 import gspread
 import pandas as pd
@@ -155,16 +155,17 @@ def load_snapshots(engine) -> pd.DataFrame:
     return df
 
 
-def load_last_kickoff_change(conn) -> dict[int, datetime]:
-    """Последнее изменение цены по КикАпу для каждого SKU."""
+def load_last_kickoff_change(conn) -> dict[int, float]:
+    """Возвращает {sku: часы с последнего applied-изменения}."""
     with conn.cursor() as cur:
         cur.execute("""
-            SELECT sku, MAX(created_at) AS last_at
+            SELECT sku,
+                   EXTRACT(EPOCH FROM (now() - MAX(created_at))) / 3600.0 AS hours_since
             FROM kickoff_log
             WHERE status = 'applied'
             GROUP BY sku
         """)
-        return {row[0]: row[1] for row in cur.fetchall()}
+        return {row[0]: float(row[1]) for row in cur.fetchall() if row[1] is not None}
 
 
 # ----------------------------------------------------------------------
@@ -336,7 +337,7 @@ def main():
         snapshots = load_snapshots(engine)
         last_changes = load_last_kickoff_change(conn)
 
-        now = datetime.now()
+        now = datetime.now(timezone.utc)
         results = []
 
         for _, p in products.iterrows():
@@ -357,10 +358,13 @@ def main():
             sku_cfg = per_sku_settings.get(offer_id, {})
             step = sku_cfg["step"] if sku_cfg.get("step") is not None else global_settings["step"]
             interval = sku_cfg["interval_hours"] if sku_cfg.get("interval_hours") is not None else global_settings["interval_hours"]
-            last_change = last_changes.get(sku)
+                        last_change = last_changes.get(sku)
             if last_change is not None:
-                hours_since = (now - last_change).total_seconds() / 3600
-                if hours_since < interval:
+                # last_change из timestamptz — обычно aware; приводим на всякий случай
+                if last_change.tzinfo is None:
+                    last_change = last_change.replace(tzinfo=timezone.utc)
+                hours_since = last_changes.get(sku)
+                if hours_since is not None and hours_since < interval:
                     results.append({
                         "sku": sku, "offer_id": offer_id,
                         "name": p["name"], "old_price": p["price"],
