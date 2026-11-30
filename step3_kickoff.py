@@ -7,7 +7,7 @@
 
 import math
 import time
-from datetime import datetime, timedelta, date, timezone
+from datetime import datetime, timedelta, date
 
 import gspread
 import pandas as pd
@@ -156,7 +156,11 @@ def load_snapshots(engine) -> pd.DataFrame:
 
 
 def load_last_kickoff_change(conn) -> dict[int, float]:
-    """Возвращает {sku: часы с последнего applied-изменения}."""
+    """
+    Возвращает {sku: часы с последнего applied-изменения}.
+    Считаем в SQL, чтобы не ловить naive/aware datetime в Python
+    и не зависеть от часов раннера GitHub Actions.
+    """
     with conn.cursor() as cur:
         cur.execute("""
             SELECT sku,
@@ -165,7 +169,8 @@ def load_last_kickoff_change(conn) -> dict[int, float]:
             WHERE status = 'applied'
             GROUP BY sku
         """)
-        return {row[0]: float(row[1]) for row in cur.fetchall() if row[1] is not None}
+        return {row[0]: float(row[1])
+                for row in cur.fetchall() if row[1] is not None}
 
 
 # ----------------------------------------------------------------------
@@ -219,7 +224,7 @@ def is_kickoff_candidate(sku: int, daily_orders: pd.DataFrame,
 def apply_prices(rows: list[dict]) -> dict:
     """Отправляет цены в Ozon чанками. Возвращает статистику."""
     url = f"{BASE_URL}/v1/product/import/prices"
-    stats = {"total": len(rows), "ok": 0, "errors": []}
+    stats = {"total": len(rows), "ok": 0, "errors": [], "applied_ids": set()}
 
     for i in range(0, len(rows), CHUNK_SIZE):
         chunk = rows[i:i + CHUNK_SIZE]
@@ -247,6 +252,7 @@ def apply_prices(rows: list[dict]) -> dict:
         for item in data.get("result", []):
             if item.get("updated"):
                 stats["ok"] += 1
+                stats["applied_ids"].add(item.get("offer_id"))
             else:
                 stats["errors"].append({
                     "offer_id": item.get("offer_id"),
@@ -335,9 +341,8 @@ def main():
 
         daily_orders = load_daily_orders(engine, days=3)
         snapshots = load_snapshots(engine)
-        last_changes = load_last_kickoff_change(conn)
+        last_changes = load_last_kickoff_change(conn)  # {sku: часы}
 
-        now = datetime.now(timezone.utc)
         results = []
 
         for _, p in products.iterrows():
@@ -358,21 +363,17 @@ def main():
             sku_cfg = per_sku_settings.get(offer_id, {})
             step = sku_cfg["step"] if sku_cfg.get("step") is not None else global_settings["step"]
             interval = sku_cfg["interval_hours"] if sku_cfg.get("interval_hours") is not None else global_settings["interval_hours"]
-            last_change = last_changes.get(sku)
-            if last_change is not None:
-                # last_change из timestamptz — обычно aware; приводим на всякий случай
-                if last_change.tzinfo is None:
-                    last_change = last_change.replace(tzinfo=timezone.utc)
-                hours_since = last_changes.get(sku)
-                if hours_since is not None and hours_since < interval:
-                    results.append({
-                        "sku": sku, "offer_id": offer_id,
-                        "name": p["name"], "old_price": p["price"],
-                        "new_price": p["price"], "min_price": p["min_price"],
-                        "step_rub": 0, "reason": f"рано: {hours_since:.1f}ч < {interval}ч",
-                        "status": "too_early", "api_response": None,
-                    })
-                    continue
+            last_change_hours = last_changes.get(sku)  # уже часы (float)
+            if last_change_hours is not None and last_change_hours < interval:
+                results.append({
+                    "sku": sku, "offer_id": offer_id,
+                    "name": p["name"], "old_price": p["price"],
+                    "new_price": p["price"], "min_price": p["min_price"],
+                    "step_rub": 0,
+                    "reason": f"рано: {last_change_hours:.1f}ч < {interval}ч",
+                    "status": "too_early", "api_response": None,
+                })
+                continue
 
             # Расчёт новой цены
             old_price = float(p["price"]) if pd.notna(p["price"]) else None
@@ -408,14 +409,22 @@ def main():
             print(f"Итого: обновлено {stats['ok']} из {stats['total']}, "
                   f"ошибок {len(stats['errors'])}")
 
-            # Обновляем статусы
-            error_ids = {e.get("offer_id") for e in stats["errors"]
-                         if e.get("offer_id")}
+            # applied — только те, что Ozon явно подтвердил (updated=True).
+            # Если чанк упал целиком (403/500) — все его позиции идут в error.
+            applied_ids = stats.get("applied_ids", set())
+            failed_chunks = {e.get("chunk") for e in stats["errors"]
+                             if e.get("chunk") is not None}
+            failed_by_chunk = set()
+            for ci in failed_chunks:
+                failed_by_chunk.update(
+                    r["offer_id"]
+                    for r in to_apply[ci * CHUNK_SIZE:(ci + 1) * CHUNK_SIZE]
+                )
             for r in to_apply:
-                if r["offer_id"] in error_ids:
-                    r["status"] = "error"
-                else:
+                if r["offer_id"] in applied_ids:
                     r["status"] = "applied"
+                else:
+                    r["status"] = "error"
 
         # Логируем всё (включая too_early, limit_reached, error)
         log_kickoff(conn, results)
