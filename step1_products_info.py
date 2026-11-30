@@ -6,12 +6,12 @@ import requests
 import pandas as pd
 import psycopg2.extras
 
-from config import BASE_URL, HEADERS, OUTPUT_DIR
+from config import BASE_URL, HEADERS, OUTPUT_DIR, STATUS_NAME_ON_SALE
 from db import get_conn
 
 CHUNK_SIZE = 1000
 SLEEP_BETWEEN_CHUNKS = 2
-STATUS_NAME_ON_SALE = "Продается"
+#STATUS_NAME_ON_SALE = "Продается"
 
 def to_num(v):
     """Пустая строка / None / нечисло -> None; иначе float."""

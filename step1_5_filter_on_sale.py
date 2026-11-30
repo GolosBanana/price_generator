@@ -1,8 +1,8 @@
 import json
 from collections import Counter
-from config import OUTPUT_DIR
+from config import OUTPUT_DIR, STATUS_NAME_ON_SALE
 
-STATUS_NAME_ON_SALE = "Продается"
+#STATUS_NAME_ON_SALE = "Продаётся"
 
 
 def is_on_sale(item: dict) -> bool:

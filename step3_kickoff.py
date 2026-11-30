@@ -99,6 +99,11 @@ def load_settings() -> tuple[dict, dict]:
     # Дефолты
     global_settings.setdefault("step", 1.0)
     global_settings.setdefault("interval_hours", 3)
+    print(f"Глобальные настройки: {global_settings}")
+    print(f"Личных настроек: {len(per_sku)}")
+    if per_sku:
+        sample = list(per_sku.items())[:3]
+        print(f"Пример личных: {sample}")
     return global_settings, per_sku
 
 
@@ -110,7 +115,7 @@ def load_products(conn) -> pd.DataFrame:
     sql = """
         SELECT sku, offer_id, name, price, min_price
         FROM products_info
-        WHERE status_name = 'Продается' AND sku IS NOT NULL AND offer_id IS NOT NULL
+        WHERE status_name = 'Продаётся' AND sku IS NOT NULL AND offer_id IS NOT NULL
         ORDER BY sku
     """
     with conn.cursor() as cur:
@@ -190,12 +195,12 @@ def is_kickoff_candidate(sku: int, daily_orders: pd.DataFrame,
     # Все дни > 0 — проверяем последние 4 отрезка
     sku_snaps = snapshots[snapshots["sku"] == sku].sort_values("snapshot_at")
     if sku_snaps.empty:
-        return True, "нет снимков — считаем, что заказов не видно"
+        return False, "нет снимков — считаем, что заказов не видно"
 
     # Берём последние 5 снимков (чтобы получить 4 прироста)
     last_snaps = sku_snaps.tail(LAST_N_SNAPSHOTS + 1)
     if len(last_snaps) < 2:
-        return True, "мало снимков — считаем, что заказов не видно"
+        return False, "мало снимков — считаем, что заказов не видно"
 
     # Считаем приросты между соседними снимками
     orders = last_snaps["ordered_units"].values
@@ -349,9 +354,9 @@ def main():
                 continue
 
             # Проверка частоты
-            step = per_sku_settings.get(offer_id, {}).get("step") or global_settings["step"]
-            interval = (per_sku_settings.get(offer_id, {}).get("interval_hours")
-                        or global_settings["interval_hours"])
+            sku_cfg = per_sku_settings.get(offer_id, {})
+            step = sku_cfg["step"] if sku_cfg.get("step") is not None else global_settings["step"]
+            interval = sku_cfg["interval_hours"] if sku_cfg.get("interval_hours") is not None else global_settings["interval_hours"]
             last_change = last_changes.get(sku)
             if last_change is not None:
                 hours_since = (now - last_change).total_seconds() / 3600

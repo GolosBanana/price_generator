@@ -1,10 +1,10 @@
 import json
 from datetime import date
 
-from config import OUTPUT_DIR
+from config import OUTPUT_DIR, STATUS_NAME_ON_SALE
 from db import get_conn
 
-STATUS_NAME_ON_SALE = "Продается"
+#STATUS_NAME_ON_SALE = "Продаётся"
 
 
 def extract_stocks(item: dict) -> tuple[int, int, list] | None:
