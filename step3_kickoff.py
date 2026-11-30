@@ -358,7 +358,7 @@ def main():
             sku_cfg = per_sku_settings.get(offer_id, {})
             step = sku_cfg["step"] if sku_cfg.get("step") is not None else global_settings["step"]
             interval = sku_cfg["interval_hours"] if sku_cfg.get("interval_hours") is not None else global_settings["interval_hours"]
-                        last_change = last_changes.get(sku)
+            last_change = last_changes.get(sku)
             if last_change is not None:
                 # last_change из timestamptz — обычно aware; приводим на всякий случай
                 if last_change.tzinfo is None:
