@@ -153,6 +153,10 @@ def run_kickoff():
     import step3_kickoff
     step3_kickoff.main()
 
+def run_sheets_sync():
+    print("\n=== Шаг 4: синхронизация Google Sheets ===")
+    import sheets_sync
+    sheets_sync.main()
 
 # ----------------------------------------------------------------------
 # main
@@ -188,6 +192,7 @@ def main():
         if need_snapshot:
             run_analytics(full=args.full)
             run_kickoff()
+            run_sheets_sync()
         else:
             print(f"\nПропускаем аналитику и КикАп: прошло меньше {interval} ч")
 

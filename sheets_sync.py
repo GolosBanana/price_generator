@@ -15,7 +15,7 @@ from db import get_conn, get_engine
 
 PERIODS = ["21–00", "00–06", "06–09", "09–12", "12–15", "15–18", "18–21"]
 METRICS = ["Показы", "Заказы", "Конверсия"]
-DAY_LABELS = ["Вчера", "Сегодня"]
+DAY_LABELS = ["Сегодня", "Вчера"]
 
 PERIOD_START = date(2026, 11, 20)
 PERIOD_END = date(2026, 12, 31)
@@ -46,9 +46,9 @@ def load_products_on_sale(conn) -> pd.DataFrame:
     """Активные товары: sku, offer_id, name, stock, price."""
     sql = """
         SELECT p.sku, p.offer_id, p.name, p.price,
-               (SELECT sh.quantity FROM stocks_history sh
+               COALESCE((SELECT sh.quantity FROM stocks_history sh
                 WHERE sh.sku = p.sku
-                ORDER BY sh.recorded_date DESC LIMIT 1) AS stock
+                ORDER BY sh.recorded_date DESC LIMIT 1), 0) AS stock
         FROM products_info p
         WHERE p.status_name = %s AND p.sku IS NOT NULL
         ORDER BY p.sku
@@ -201,10 +201,10 @@ def write_day_sheet(ws, products: pd.DataFrame,
     for _, p in products.iterrows():
         sku = p["sku"]
         base = [p["offer_id"] or "", p["name"] or "",
-                p["stock"] if pd.notna(p["stock"]) else "",
+                p["stock"] if pd.notna(p["stock"]) else "0",
                 p["price"] if pd.notna(p["price"]) else ""]
         cells = base + [""]
-        for day_metrics in [yesterday_metrics, today_metrics]:
+        for day_metrics in [today_metrics, yesterday_metrics]::
             for period in PERIODS:
                 m = day_metrics.get(period, {}).get(sku, {})
                 cells.append(m.get("views", ""))
