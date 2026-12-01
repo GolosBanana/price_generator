@@ -204,7 +204,7 @@ def write_day_sheet(ws, products: pd.DataFrame,
                 p["stock"] if pd.notna(p["stock"]) else "0",
                 p["price"] if pd.notna(p["price"]) else ""]
         cells = base + [""]
-        for day_metrics in [today_metrics, yesterday_metrics]::
+        for day_metrics in [today_metrics, yesterday_metrics]:
             for period in PERIODS:
                 m = day_metrics.get(period, {}).get(sku, {})
                 cells.append(m.get("views", ""))
